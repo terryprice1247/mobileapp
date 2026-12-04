@@ -55,8 +55,9 @@ WORKOUT_LOG_FILE = seed_persistent_file("workout_training_history.json", [])
 # Quotes are app content, not changing user progress, so they stay in GitHub.
 QUOTES_FILE = APP_DIR / "momentum_quotes.json"
 
-# Push audio clips and their descriptions are static app content stored in GitHub.
+# Push media clips and their descriptions are static app content stored in GitHub.
 PUSH_AUDIO_DIR = APP_DIR / "AUDIO"
+PUSH_VIDEO_DIR = APP_DIR / "VIDEO"
 PUSH_LIBRARY_FILE = APP_DIR / "momentum_pushes.json"
 
 
@@ -4128,11 +4129,14 @@ def is_push_request(text):
         "audio clip", "an audio clip", "play an audio", "play audio",
         "play an audio clip", "give me an audio clip", "give me audio",
         "i need an audio clip", "i need audio", "another audio clip",
+        "video clip", "play video", "play a video", "another video",
+        "video", "video clip", "play video", "play a video", "another video",
     ]
     natural_phrases = [
         "give me a push", "i need a push", "play a push",
         "audio clip", "play an audio", "play audio", "give me audio",
         "i need audio", "another audio clip",
+        "video clip", "play video", "play a video", "another video",
     ]
     return low in phrases or any(phrase in low for phrase in natural_phrases)
 
@@ -4191,12 +4195,28 @@ def render_active_push():
         unsafe_allow_html=True,
     )
 
-    audio_path = PUSH_AUDIO_DIR / str(push.get("file", ""))
-    if audio_path.is_file():
-        # Browsers may still block autoplay; the player remains available if they do.
-        st.audio(str(audio_path), format="audio/mpeg", autoplay=True)
+    filename = str(push.get("file", ""))
+    extension = Path(filename).suffix.lower()
+    if extension not in {".mp3", ".mp4"}:
+        st.error("Unsupported Push file. Use an MP3 audio clip or MP4 video clip.")
+        return
+
+    media_dir = PUSH_VIDEO_DIR if extension == ".mp4" else PUSH_AUDIO_DIR
+    media_path = (media_dir / filename).resolve()
+    # Clip entries are local filenames within their designated media folder.
+    if media_dir.resolve() not in media_path.parents:
+        st.error("Invalid Push filename. Use a filename inside AUDIO or VIDEO.")
+        return
+    if not media_path.is_file():
+        st.error(f"Push clip not found: {media_dir.name}/{filename}")
+        return
+
+    if extension == ".mp4":
+        # Fixed maximum width stays compact and shrinks to fit phone screens.
+        # Manual playback avoids unexpected restarts during Streamlit reruns.
+        st.video(str(media_path), format="video/mp4", autoplay=False, width=420)
     else:
-        st.error(f"Push audio not found: AUDIO/{push.get('file', '')}")
+        st.audio(str(media_path), format="audio/mpeg", autoplay=True)
 
 
 def is_reengagement_request(text):
@@ -4229,7 +4249,7 @@ def handle_command(text, state):
     if is_push_request(cleaned):
         push = choose_push()
         if not push:
-            return "No Push audio is configured yet."
+            return "No Push clips are configured yet."
         st.session_state["active_push_id"] = push["id"]
         return "✦ Push ready."
 
@@ -4846,7 +4866,7 @@ def render_home(state):
     with st.form("chat_form", clear_on_submit=True):
         user_msg = st.text_input(
             "Chat",
-            placeholder="Try: next • goal • push • audio clip • log Spanish 20",
+            placeholder="Try: next • goal • push • video clip • log Spanish 20",
             label_visibility="collapsed"
         )
         sent = st.form_submit_button("➤ Send", use_container_width=True, type="primary")
