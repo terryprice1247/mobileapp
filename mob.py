@@ -4120,6 +4120,16 @@ def bonus_round_permission_response(state):
     return f"{direct}\n\n{growth}"
 
 
+def requested_push_media(text):
+    """An explicit media word restricts selection; a plain Push stays mixed."""
+    words = set(re.findall(r"\b\w+\b", str(text or "").lower()))
+    if words & {"vid", "video"}:
+        return "video"
+    if "audio" in words:
+        return "audio"
+    return None
+
+
 def is_push_request(text):
     """Detect an explicit request for a prerecorded Momentum Push."""
     low = str(text or "").lower().strip()
@@ -4138,12 +4148,16 @@ def is_push_request(text):
         "i need audio", "another audio clip",
         "video clip", "play video", "play a video", "another video",
     ]
-    return low in phrases or any(phrase in low for phrase in natural_phrases)
+    return requested_push_media(low) is not None or low in phrases or any(phrase in low for phrase in natural_phrases)
 
 
-def choose_push():
+def choose_push(media_type=None):
     """Choose a Push while avoiding the last three clips from this browser session."""
     library = load_push_library()
+    if media_type is not None:
+        extension = {"video": ".mp4", "audio": ".mp3"}.get(media_type)
+        library = [item for item in library
+                   if extension and Path(str(item.get("file", ""))).suffix.lower() == extension]
     if not library:
         return None
 
@@ -4247,9 +4261,10 @@ def handle_command(text, state):
     core = get_companion_core(state)
 
     if is_push_request(cleaned):
-        push = choose_push()
+        media_type = requested_push_media(cleaned)
+        push = choose_push(media_type)
         if not push:
-            return "No Push clips are configured yet."
+            return f"No {media_type or 'Push'} clips are configured yet."
         st.session_state["active_push_id"] = push["id"]
         return "✦ Push ready."
 
