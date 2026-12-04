@@ -57,7 +57,7 @@ QUOTES_FILE = APP_DIR / "momentum_quotes.json"
 
 # Push media clips and their descriptions are static app content stored in GitHub.
 PUSH_AUDIO_DIR = APP_DIR / "AUDIO"
-PUSH_VIDEO_DIR = APP_DIR / "VIDEO"
+PUSH_VIDEO_DIR = APP_DIR / "Video"
 PUSH_LIBRARY_FILE = APP_DIR / "momentum_pushes.json"
 
 
@@ -4226,10 +4226,38 @@ def render_active_push():
         return
 
     if extension == ".mp4":
-        # Fixed maximum width stays compact and shrinks to fit phone screens.
-        # Manual playback avoids unexpected restarts during Streamlit reruns.
-        st.video(str(media_path), format="video/mp4", autoplay=False, width=420)
+        requested = st.session_state.pop("push_video_pending", False)
+        with st.container(key="momentum_push_video"):
+            st.video(str(media_path), format="video/mp4", autoplay=requested, width=420)
+        if requested:
+            request_number = int(st.session_state.get("push_request_number", 0))
+            components.html(
+                """
+                <script>
+                (() => {
+                  const requestNumber = REQUEST_NUMBER;
+                  let attempts = 0;
+                  const reveal = () => {
+                    const doc = window.parent.document;
+                    const player = doc.querySelector('.st-key-momentum_push_video video');
+                    if (!player) {
+                      if (++attempts < 30) setTimeout(reveal, 100);
+                      return;
+                    }
+                    player.setAttribute('playsinline', '');
+                    player.scrollIntoView({behavior: 'smooth', block: 'center'});
+                    // Leave native controls available if the browser blocks sound autoplay.
+                    const playing = player.play();
+                    if (playing && playing.catch) playing.catch(() => {});
+                  };
+                  setTimeout(reveal, 150);
+                })();
+                </script>
+                """.replace("REQUEST_NUMBER", str(request_number)),
+                height=0,
+            )
     else:
+        st.session_state.pop("push_video_pending", None)
         st.audio(str(media_path), format="audio/mpeg", autoplay=True)
 
 
@@ -4266,6 +4294,8 @@ def handle_command(text, state):
         if not push:
             return f"No {media_type or 'Push'} clips are configured yet."
         st.session_state["active_push_id"] = push["id"]
+        st.session_state["push_video_pending"] = Path(push["file"]).suffix.lower() == ".mp4"
+        st.session_state["push_request_number"] = int(st.session_state.get("push_request_number", 0)) + 1
         return "✦ Push ready."
 
     if is_backfill_request(cleaned):
