@@ -4346,22 +4346,14 @@ def correct_log_from_chat(text, state):
 
 def command_help_text():
     return (
-        "next — suggests your next task\n"
-        "why — explains the recommendation\n"
-        "tasks — shows today's progress\n"
-        "log Spanish 20 — records a task\n"
-        "correct Spanish 20 — replaces its total (can lower it)\n"
-        "actually, that was 20 minutes — corrects the most recent task edit\n"
-        "remove Spanish — clears that task's time\n"
-        "undo last log — restores the previous time\n"
-        "push — random audio or video\n"
-        "video / vid — video only\n"
-        "audio — audio only\n"
-        "history / alerts — reviews progress and trends\n"
-        "end day — saves and closes a completed day\n\n"
-        "Time levels: Coding, Spanish, Exercise: 20 / 30 / 40m; "
-        "Networking, Reading: 10 / 20 / 30m. Corrections use these levels; 0 clears a task. "
-        "Undo covers the most recent task-time edit on this board."
+        "Companion commands\n"
+        "next / why / tasks — get a recommendation, its reason, or today's progress\n"
+        "log Spanish 20 — log 20 minutes\n"
+        "correct Spanish 20 — set today's total to 20 minutes\n"
+        "remove Spanish — clear today's Spanish time\n"
+        "undo last log — undo the latest task-time edit\n"
+        "push / video / audio — play a clip\n"
+        "history / end day — view history or close a completed day"
     )
 
 
@@ -4370,6 +4362,9 @@ def handle_command(text, state):
     if not cleaned:
         return "Type a command or tap a suggestion."
     low = cleaned.lower()
+
+    if low in {"help", "commands"}:
+        return command_help_text()
 
     if "clear chat" in low or "reset chat" in low:
         clear_chat(state)
@@ -4464,7 +4459,7 @@ def handle_command(text, state):
             canonical, final_minutes, previous_minutes
         )
 
-    return "Try: next, why, tasks, history, quote, log Spanish 20, Yesterday I did exercise 20m, or end day."
+    return "Type help or commands for examples."
 
 
 def add_chat(state, who, msg):
@@ -4985,13 +4980,10 @@ def render_home(state):
     auto_scroll_chat()
     render_active_push()
 
-    with st.expander("What can I say?"):
-        st.text(command_help_text())
-
     with st.form("chat_form", clear_on_submit=True):
         user_msg = st.text_input(
             "Chat",
-            placeholder="Try: next • goal • push • video clip • log Spanish 20",
+            placeholder="Try: help • next • log Spanish 20",
             label_visibility="collapsed"
         )
         sent = st.form_submit_button("➤ Send", use_container_width=True, type="primary")
