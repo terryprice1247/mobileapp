@@ -57,7 +57,7 @@ QUOTES_FILE = APP_DIR / "momentum_quotes.json"
 
 # Push media clips and their descriptions are static app content stored in GitHub.
 PUSH_AUDIO_DIR = APP_DIR / "AUDIO"
-PUSH_VIDEO_DIR = APP_DIR / "VIDEO"
+PUSH_VIDEO_DIR = APP_DIR / "Video"
 PUSH_LIBRARY_FILE = APP_DIR / "momentum_pushes.json"
 
 
@@ -4276,6 +4276,95 @@ def is_reengagement_request(text):
     return any(phrase in low for phrase in phrases)
 
 
+def remember_log_change(state, canonical, before, after):
+    """Keep one reversible task-time edit on the live board."""
+    if before != after:
+        state["last_log_change"] = {
+            "date": state.get("date"), "task": canonical,
+            "before": before, "after": after,
+        }
+
+
+def correct_log_from_chat(text, state):
+    """Return None for ordinary commands; corrections only edit the live day."""
+    low = text.lower().strip().rstrip(".!?")
+    undo = low in {"undo", "undo last log", "undo log", "undo my last log"}
+    correction = bool(re.match(r"^(correct|change|set|remove|delete|unlog|actually)\b", low))
+    if not (undo or correction):
+        return None
+    if re.search(r"\b(yesterday|tomorrow|last night)\b|\d{4}-\d{2}-\d{2}", low):
+        return "Corrections here apply to the current board only. Use Calendar for another day."
+    last = state.get("last_log_change") or {}
+    last_is_current = last.get("date") == state.get("date")
+    if undo:
+        canonical = last.get("task") if last_is_current else None
+        if not canonical:
+            return "No recent log to undo. You can say: correct Spanish 20, or remove Spanish."
+        if state.get("durations", {}).get(canonical, 0) != last.get("after"):
+            return "That task has changed since the last log. Specify it directly, like: correct Spanish 20."
+        target = last["before"]
+    else:
+        matches = {task_by_words(word) for word in re.split(r"\s+", low)} - {None}
+        if len(matches) > 1:
+            return "Correct one task at a time, like: correct Spanish 20."
+        canonical = task_by_words(low)
+        if not canonical and low.startswith("actually") and last_is_current:
+            canonical = last.get("task")
+        if not canonical:
+            return "Name the task to change: correct Spanish 20, or remove Spanish."
+        if re.match(r"^(remove|delete|unlog)\b", low):
+            target = 0
+        else:
+            numbers = re.findall(r"\b\d+\b", low)
+            if len(numbers) != 1 or re.search(r"-\s*\d|\d\.\d|\bhours?\b", low):
+                return "Give one total in minutes, like: correct Spanish 20."
+            target = int(numbers[0])
+            allowed = [0] + duration_options(canonical)
+            if target not in allowed:
+                options = ", ".join(str(n) for n in allowed)
+                return f"{get_task(canonical)['display']} supports {options} minutes. Nothing changed."
+    before = state.get("durations", {}).get(canonical, 0)
+    display = get_task(canonical)["display"]
+    if before == target:
+        return f"{display} is already at {target}m. Nothing changed."
+    if undo:
+        state.pop("last_log_change", None)
+    else:
+        remember_log_change(state, canonical, before, target)
+    state.setdefault("durations", {})[canonical] = target
+    if target == 0:
+        state["collapsed_tasks"] = [c for c in state.get("collapsed_tasks", []) if c != canonical]
+    if target < before:
+        state["day_closed"] = False
+    # A Tasks radio may already have a value from an earlier visit.
+    st.session_state.pop(f"dur_{canonical}", None)
+    save_state(state)
+    save_progress_to_history(state)
+    delta = task_xp(canonical, target) - task_xp(canonical, before)
+    return f"{'Undid log' if undo else 'Corrected'}: {display} {before}m → {target}m • {delta:+d} XP."
+
+
+def command_help_text():
+    return (
+        "next — suggests your next task\n"
+        "why — explains the recommendation\n"
+        "tasks — shows today's progress\n"
+        "log Spanish 20 — records a task\n"
+        "correct Spanish 20 — replaces its total (can lower it)\n"
+        "actually, that was 20 minutes — corrects the most recent task edit\n"
+        "remove Spanish — clears that task's time\n"
+        "undo last log — restores the previous time\n"
+        "push — random audio or video\n"
+        "video / vid — video only\n"
+        "audio — audio only\n"
+        "history / alerts — reviews progress and trends\n"
+        "end day — saves and closes a completed day\n\n"
+        "Time levels: Coding, Spanish, Exercise: 20 / 30 / 40m; "
+        "Networking, Reading: 10 / 20 / 30m. Corrections use these levels; 0 clears a task. "
+        "Undo covers the most recent task-time edit on this board."
+    )
+
+
 def handle_command(text, state):
     cleaned = (text or "").strip()
     if not cleaned:
@@ -4285,6 +4374,10 @@ def handle_command(text, state):
     if "clear chat" in low or "reset chat" in low:
         clear_chat(state)
         return "Chat cleared. Fresh board."
+
+    correction = correct_log_from_chat(cleaned, state)
+    if correction is not None:
+        return correction
 
     core = get_companion_core(state)
 
@@ -4323,25 +4416,7 @@ def handle_command(text, state):
         return core.insights_summary()
 
     if "help" in low or "command" in low:
-        return (
-            "HELP / COMMANDS\n\n"
-            "next — gives your brain-routed next move\n"
-            "goal / goals — also gives your next move\n"
-            "why — explains the current recommendation\n"
-            "tasks — shows today's task status\n"
-            "alerts — shows compact trend signals\n"
-            "history — analyzes your saved momentum history\n"
-            "mode — shows the Companion's current operating state\n"
-            "core — shows the single Companion Core snapshot\n"
-            "memory — shows the previous session the Core remembers\n"
-            "log exercise 20 — logs a task\n"
-            "log Spanish 20 — logs Spanish today\n"
-            "Yesterday I did exercise 20m — updates prior history\n"
-            "2026-07-18 I did reading 10m — backfills a past date\n"
-            "wake me up — pulls an inspiration quote\n"
-            "end day — closes only after all five tasks are complete\n\n"
-            "You can also say it naturally, like: I finished reading for 10 minutes."
-        )
+        return command_help_text()
 
     if any(x in low for x in ["start", "open", "launch", "begin"]) and not any(x in low for x in ["done", "did", "finished", "complete", "completed", "logged", "log"]):
         canonical = task_by_words(low)
@@ -4381,6 +4456,7 @@ def handle_command(text, state):
         previous_minutes = normalize_task_duration(
             canonical, state["durations"].get(canonical, 0)
         )
+        remember_log_change(state, canonical, previous_minutes, max(previous_minutes, mins))
         state["durations"][canonical] = max(previous_minutes, mins)
         final_minutes = state["durations"][canonical]
         save_state(state); save_progress_to_history(state)
@@ -4461,6 +4537,7 @@ def quick_log_mission(state, recommendation, minutes):
     if minutes <= 0 or minutes <= previous_minutes:
         return
 
+    remember_log_change(state, canonical, previous_minutes, minutes)
     state.setdefault("durations", {})[canonical] = minutes
     collapsed = set(state.get("collapsed_tasks", []))
     collapsed.add(canonical)
@@ -4907,6 +4984,9 @@ def render_home(state):
     render_chat_log(state)
     auto_scroll_chat()
     render_active_push()
+
+    with st.expander("What can I say?"):
+        st.text(command_help_text())
 
     with st.form("chat_form", clear_on_submit=True):
         user_msg = st.text_input(
@@ -5913,6 +5993,7 @@ def render_tasks(state):
         )
 
         if selected != current:
+            remember_log_change(state, c, current, selected)
             state["durations"][c] = selected
             # Setting a task back to zero always keeps it visible.
             if selected == 0:
