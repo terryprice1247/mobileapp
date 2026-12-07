@@ -57,7 +57,7 @@ QUOTES_FILE = APP_DIR / "momentum_quotes.json"
 
 # Push media clips and their descriptions are static app content stored in GitHub.
 PUSH_AUDIO_DIR = APP_DIR / "AUDIO"
-PUSH_VIDEO_DIR = APP_DIR / "Video"
+PUSH_VIDEO_DIR = APP_DIR / "VIDEO"
 PUSH_LIBRARY_FILE = APP_DIR / "momentum_pushes.json"
 
 
