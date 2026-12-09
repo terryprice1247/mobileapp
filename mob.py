@@ -622,6 +622,14 @@ st.markdown("""
 .chatMsg.you .chatWho{color:#9fc0ff;}
 .chatMsg.companion .chatWho{color:#b55cff;}
 .chatText{display:inline; color:#f1f6ff; line-height:1.5; font-size:1rem;}
+.st-key-momentum_push_video video:not(:fullscreen){
+  display:block;
+  width:100%;
+  height:240px;
+  max-height:35svh;
+  object-fit:contain;
+  background:#000;
+}
 .companionQuoteCard{margin-top:12px; padding:15px 16px; border:1px solid rgba(139,77,255,.72); border-radius:15px; background:linear-gradient(180deg,#101326,#080b14); box-shadow:0 0 16px rgba(139,77,255,.13);}
 .companionQuoteHead{font-size:.72rem; font-weight:900; letter-spacing:.08em; text-transform:uppercase; color:#b55cff; margin-bottom:8px;}
 .companionQuoteText{font-size:.95rem; line-height:1.5; color:#f4f1ff;}
@@ -4260,7 +4268,7 @@ def render_active_push():
                       return;
                     }
                     player.setAttribute('playsinline', '');
-                    player.scrollIntoView({behavior: 'smooth', block: 'center'});
+                    player.scrollIntoView({behavior: 'smooth', block: 'nearest'});
                     // Leave native controls available if the browser blocks sound autoplay.
                     const playing = player.play();
                     if (playing && playing.catch) playing.catch(() => {});
