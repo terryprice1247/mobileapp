@@ -62,13 +62,10 @@ PUSH_LIBRARY_FILE = APP_DIR / "momentum_pushes.json"
 
 
 def load_push_library():
-    """Load Push clips from momentum_pushes.json without touching user progress data."""
+    """Keep configured clips and automatically add MP4 files from VIDEO."""
     raw = load_json(PUSH_LIBRARY_FILE, [])
-    if not isinstance(raw, list):
-        return []
-
     pushes = []
-    for index, item in enumerate(raw):
+    for index, item in enumerate(raw if isinstance(raw, list) else []):
         if not isinstance(item, dict):
             continue
         filename = str(item.get("file", "")).strip()
@@ -79,6 +76,24 @@ def load_push_library():
             "file": filename,
             "description": str(item.get("description", "")).strip(),
         })
+    if PUSH_VIDEO_DIR.is_dir():
+        configured_paths = {
+            (PUSH_VIDEO_DIR / item["file"]).resolve()
+            for item in pushes
+            if Path(item["file"]).suffix.lower() == ".mp4"
+        }
+        for clip in sorted(PUSH_VIDEO_DIR.iterdir(), key=lambda path: path.name.casefold()):
+            if clip.suffix.lower() != ".mp4" or not clip.is_file():
+                continue
+            clip_path = clip.resolve()
+            if PUSH_VIDEO_DIR.resolve() not in clip_path.parents or clip_path in configured_paths:
+                continue
+            pushes.append({
+                "id": f"video:{clip.name}",
+                "file": clip.name,
+                "description": "",
+            })
+            configured_paths.add(clip_path)
     return pushes
 
 # ElevenLabs secrets belong in Render Environment Variables or .streamlit/secrets.toml.
