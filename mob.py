@@ -4371,6 +4371,7 @@ def command_help_text():
     return (
         "Companion commands\n"
         "next / why / tasks — get a recommendation, its reason, or today's progress\n"
+        "small start — try your Next Move for five minutes\n"
         "log Spanish 20 — log 20 minutes\n"
         "correct Spanish 20 — set today's total to 20 minutes\n"
         "remove Spanish — clear today's Spanish time\n"
@@ -4398,6 +4399,25 @@ def handle_command(text, state):
         return correction
 
     core = get_companion_core(state)
+
+    if low.rstrip(".!?") == "small start":
+        rec = core.next_move()
+        if not rec:
+            return "You’ve finished today’s tasks. You can call it a day."
+        task = rec["task"]["display"]
+        actions = {
+            "Coding": "Open your project and write down one change you could make.",
+            "Spanish": "Say one café phrase from memory, then try a few variations.",
+            "Exercise": "Start with an easy walk or a light warm-up.",
+            "Networking": "Find one LinkedIn post you’d reply to and draft a sentence.",
+            "Reading": "Open your book and read the next page.",
+        }
+        action = actions.get(task, rec.get("start") or "Take the first step you can do right now.")
+        return (
+            f"SMALL START • {task}\n\n"
+            f"{action} Give it five minutes.\n\n"
+            "At five minutes, you can stop or keep going if you’ve found your rhythm."
+        )
 
     if is_push_request(cleaned):
         media_type = requested_push_media(cleaned)
