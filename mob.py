@@ -4584,15 +4584,70 @@ def movement_finish_compact(data, state):
     movement_save_result(data, state, max(elapsed / 60, .000001),
                          summary["distance"], "Pace estimate", True)
     st.session_state["movement_result"] = summary
+    st.session_state["movement_reward_pending"] = active["id"]
 
 
 @st.dialog("👟 Walk / Run", width="small", dismissible=False)
 def movement_window(state):
     # Read fresh state on each dialog rerun; the main page remains behind the modal.
+    st.markdown("""
+        <style>
+        div[role="dialog"]:has(.movement-window-marker),
+        div[role="dialog"]:has(.movement-window-marker) * {
+            font-family: Arial, Helvetica, sans-serif !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) {
+            background: #101725 !important; color: #f7f9ff !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) :is(h1,h2,h3,p,label,legend,span) {
+            color: #f7f9ff !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) :is(h2,h3) {
+            font-size: 23px !important; font-weight: 750 !important; line-height: 1.35 !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) :is(p,label,legend) {
+            font-size: 16px !important; line-height: 1.5 !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) [data-testid="stCaptionContainer"] p {
+            color: #c7d3e8 !important; font-size: 14px !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) [data-testid="stNumberInput"] input {
+            color: #ffffff !important; background: #18243b !important;
+            font-size: 22px !important; font-weight: 700 !important;
+            min-height: 48px !important; border: 1px solid #90a8d2 !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) [data-testid="stNumberInput"] button {
+            color: #ffffff !important; background: #243650 !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) [data-testid="stExpander"] details,
+        div[role="dialog"]:has(.movement-window-marker) [data-testid="stExpander"] summary {
+            color: #ffffff !important; background: #18243b !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) button p {
+            color: #ffffff !important; font-size: 18px !important;
+        }
+        .movement-reward {text-align:center;padding:12px 0 6px;}
+        .movement-reward-badge {display:inline-flex;align-items:center;justify-content:center;
+            width:64px;height:64px;border-radius:50%;background:linear-gradient(135deg,#ff5268,#a24bff);
+            color:white;font-size:34px;font-weight:bold;box-shadow:0 0 24px #a24bff55;
+            animation:movement-reward-pop .45s ease-out;}
+        .movement-reward p {margin:12px 0 4px;font-weight:700;}
+        @keyframes movement-reward-pop {from{transform:scale(.65);opacity:.3}to{transform:scale(1);opacity:1}}
+        @media(prefers-reduced-motion:reduce){.movement-reward-badge{animation:none}}
+        </style><div class="movement-window-marker"></div>
+        """, unsafe_allow_html=True)
     data = movement_load()
     active = data.get("active")
     result = st.session_state.get("movement_result")
     if result and not active:
+        reward_id = st.session_state.pop("movement_reward_pending", None)
+        if reward_id:
+            st.toast("Good job! Session saved.", icon="🎉")
+            if state.get("voice_enabled", True) and state.get("voice_auto", True):
+                queue_companion_voice(state, "Good job! You showed up and put in the work.",
+                                      f"movement_complete_{reward_id}", autoplay=True)
+        st.markdown('<div class="movement-reward"><div class="movement-reward-badge">✓</div>'
+                    '<p>Good job. You showed up.</p></div>', unsafe_allow_html=True)
         verb = "ran" if result["mode"] == "Run" else "walked"
         st.markdown(f"### You {verb} approximately {result['distance']:.2f} miles.")
         st.markdown(f"**Time: {movement_clock(result['seconds'])}**")
@@ -5312,10 +5367,10 @@ def render_home(state):
 
     movement_data = movement_load()
     movement_active = movement_data.get("active")
-    movement_label = "▶ Return to your session" if movement_active else "👟 Walk / Run"
-    if st.button(movement_label, key="home_movement", use_container_width=True):
-        set_page("Move")
-        st.rerun()
+    if movement_active:
+        if st.button("▶ Return to your session", key="home_movement", use_container_width=True):
+            set_page("Move")
+            st.rerun()
 
     with st.form("chat_form", clear_on_submit=True):
         user_msg = st.text_input(
@@ -7156,6 +7211,11 @@ def render_mobile_nav():
 state = load_state()
 if "mobile_page" not in st.session_state:
     st.session_state["mobile_page"] = "Home"
+
+# The session is saved independently of chat and browser Session State.
+# Recover only unfinished activity; completed sessions never reopen by themselves.
+if movement_load().get("active"):
+    set_page("Move")
 
 current_page = st.session_state.get("mobile_page", "Home")
 previous_page = st.session_state.get("_last_rendered_page")
