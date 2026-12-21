@@ -4474,14 +4474,14 @@ def movement_meter_html(active, now=None):
     return '''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 *{box-sizing:border-box}body{margin:0;background:transparent;color:#f6f5ff;font-family:system-ui,sans-serif}
-.card{max-width:520px;margin:auto;padding:24px 18px;border:1px solid #645099;border-radius:26px;background:radial-gradient(ellipse at top,#30204b,#0c101d 65%);text-align:center}
+.card{max-width:520px;margin:auto;padding:16px 14px;border:1px solid #645099;border-radius:26px;background:radial-gradient(ellipse at top,#30204b,#0c101d 65%);text-align:center}
 .top{display:flex;justify-content:space-between;font-size:11px;letter-spacing:2px;color:#c6b2e8;font-weight:800}.status{color:#79e3c4;letter-spacing:1px}
-.ring{--angle:0deg;margin:22px auto 16px;width:226px;height:226px;border-radius:50%;padding:9px;background:conic-gradient(from -90deg,#ff5268 0deg,#a24bff var(--angle),#252b3d var(--angle));box-shadow:0 0 38px #8b43ca22}
+.ring{--angle:0deg;margin:12px auto 10px;width:180px;height:180px;border-radius:50%;padding:9px;background:conic-gradient(from -90deg,#ff5268 0deg,#a24bff var(--angle),#252b3d var(--angle));box-shadow:0 0 38px #8b43ca22}
 .inner{height:100%;border-radius:50%;background:#101321;display:flex;flex-direction:column;justify-content:center}
-.distance{font-size:57px;font-weight:850;letter-spacing:-3px;font-variant-numeric:tabular-nums;line-height:1.1}.unit{font-size:11px;color:#bba9d5;letter-spacing:2px;margin-top:7px}
-.goal{font-size:12px;color:#a8adc1;margin-top:12px}.stats{display:flex;justify-content:space-around;border-top:1px solid #ffffff16;padding-top:18px;margin-top:15px}
+.distance{font-size:48px;font-weight:850;letter-spacing:-3px;font-variant-numeric:tabular-nums;line-height:1.1}.unit{font-size:11px;color:#bba9d5;letter-spacing:2px;margin-top:7px}
+.goal{font-size:12px;color:#a8adc1;margin-top:12px}.stats{display:flex;justify-content:space-around;border-top:1px solid #ffffff16;padding-top:12px;margin-top:10px}
 .value{font-size:24px;font-weight:750;font-variant-numeric:tabular-nums}.label{font-size:10px;letter-spacing:1.6px;color:#b1acc2;margin-top:3px}
-.message{font-size:13px;color:#dfc9ff;min-height:20px;margin:14px 0 0}.note{font-size:11px;color:#9a9eb4;margin:10px 0 0}
+.message{display:none;font-size:13px;color:#dfc9ff;min-height:18px;margin:10px 0 0}.note{font-size:11px;color:#9a9eb4;margin:8px 0 0}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
 </style></head><body><div class="card">
 <div class="top"><span id="mode">MOVE SESSION</span><span class="status" id="status"></span></div>
@@ -4548,83 +4548,114 @@ def movement_save_result(data, state, minutes, miles, distance_source, credit):
     return entry
 
 
-def render_movement(state):
+def movement_clock(seconds):
+    whole = max(0, int(seconds))
+    hours, remainder = divmod(whole, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
+
+
+def movement_request_stop(data):
+    active = data.get("active")
+    if not active or active.get("confirm_stop"):
+        return
+    active["confirm_stop"] = active["status"]
+    if active["status"] == "running":
+        movement_transition(data, "pause")
+    movement_store(data)
+
+
+def movement_cancel_stop(data):
+    active = data["active"]
+    previous = active.pop("confirm_stop", "paused")
+    if previous == "running":
+        movement_transition(data, "resume")
+    movement_store(data)
+
+
+def movement_finish_compact(data, state):
+    active = data["active"]
+    if active["status"] != "review":
+        movement_transition(data, "finish")
+        movement_store(data)
+    elapsed = movement_elapsed(active)
+    summary = {"mode": active["mode"], "seconds": elapsed,
+               "distance": movement_distance(active)}
+    movement_save_result(data, state, max(elapsed / 60, .000001),
+                         summary["distance"], "Pace estimate", True)
+    st.session_state["movement_result"] = summary
+
+
+@st.dialog("👟 Walk / Run", width="small", dismissible=False)
+def movement_window(state):
+    # Read fresh state on each dialog rerun; the main page remains behind the modal.
     data = movement_load()
     active = data.get("active")
-    st.markdown("### Walk / Run")
-    st.caption("Your pace. Your distance. One session at a time.")
+    result = st.session_state.get("movement_result")
+    if result and not active:
+        verb = "ran" if result["mode"] == "Run" else "walked"
+        st.markdown(f"### You {verb} approximately {result['distance']:.2f} miles.")
+        st.markdown(f"**Time: {movement_clock(result['seconds'])}**")
+        st.caption("Saved · distance estimated from your pace")
+        if st.button("Done", key="move_done", use_container_width=True, type="primary"):
+            st.session_state.pop("movement_result", None)
+            set_page("Home")
+            st.rerun()
+        return
     if not active:
-        total = sum(float(row.get("distance", 0)) for row in data["sessions"])
-        left, right = st.columns(2)
-        left.metric("Saved miles", f"{total:.2f}")
-        right.metric("Sessions", len(data["sessions"]))
-        with st.form("movement_setup"):
-            mode = st.radio("Today's movement", ["Run", "Walk"], horizontal=True,
-                            index=0 if st.session_state.get("movement_mode", "Run") == "Run" else 1)
-            # Show both settings so changing mode never silently uses the other pace.
-            c1, c2 = st.columns(2)
-            run_pace = c1.number_input("Run · minutes per mile", 3.0, 60.0,
-                                       float(data["settings"].get("Run", 12)), .5)
-            walk_pace = c2.number_input("Walk · minutes per mile", 3.0, 60.0,
-                                        float(data["settings"].get("Walk", 20)), .5)
-            goal = st.number_input("Distance goal · miles", .1, 100.0,
-                                   float(data["settings"].get("goal", 1)), .25)
-            st.caption("Example: 12 min/mile estimates 0.50 miles after 6 active minutes.")
-            if st.form_submit_button("▶ Let's move", use_container_width=True, type="primary"):
-                data["settings"].update({"Run": run_pace, "Walk": walk_pace})
-                movement_start(data, mode, run_pace if mode == "Run" else walk_pace, goal)
-                movement_store(data)
-                st.rerun()
-    elif active["status"] in {"running", "paused"}:
-        if hasattr(st, "iframe"):
-            st.iframe(movement_meter_html(active), height=455)
-        else:
-            components.html(movement_meter_html(active), height=455, scrolling=False)
-        st.caption("The timer continues while you are away. Pause when you stop moving; review the totals before saving.")
-        if movement_elapsed(active) > 3600:
-            st.info("This session has been open over an hour. If you left it running, adjust the active time when you finish.")
+        mode = st.radio("Movement", ["Run", "Walk"], horizontal=True, key="compact_move_mode")
+        with st.expander("Pace & goal"):
+            pace = st.number_input("Minutes per mile", 3.0, 60.0,
+                                   float(data["settings"].get(mode, 12 if mode == "Run" else 20)),
+                                   .5, key=f"compact_pace_{mode}")
+            goal = st.number_input("Goal · miles", .1, 100.0,
+                                   float(data["settings"].get("goal", 1)), .25,
+                                   key="compact_move_goal")
+        st.caption(f"Pace estimate · {pace:g} min/mile · {goal:g} mile goal")
+        if st.button("▶", key="compact_start", help="Start session", type="primary", use_container_width=True):
+            st.session_state.pop("movement_result", None)
+            movement_start(data, mode, pace, goal)
+            movement_store(data)
+            st.rerun()
+        if st.button("Cancel", key="compact_cancel", use_container_width=True):
+            set_page("Home")
+            st.rerun()
+        return
+    if active.get("confirm_stop") or active["status"] == "review":
+        st.markdown("### Finish this session?")
+        st.caption(f"Approximately {movement_distance(active):.2f} miles · {movement_clock(movement_elapsed(active))}")
         c1, c2 = st.columns(2)
-        action = "pause" if active["status"] == "running" else "resume"
-        if c1.button("Ⅱ Pause" if action == "pause" else "▶ Resume", use_container_width=True):
-            movement_transition(data, action)
-            movement_store(data)
+        if c1.button("Keep going", key="compact_keep", use_container_width=True):
+            if active["status"] == "review":
+                active["status"] = "paused"
+            movement_cancel_stop(data)
             st.rerun()
-        if c2.button("🏁 Finish", type="primary", use_container_width=True):
-            movement_transition(data, "finish")
-            movement_store(data)
-            st.rerun()
+        if c2.button("Yes, finish", key="compact_finish", use_container_width=True, type="primary"):
+            try:
+                movement_finish_compact(data, state)
+            except OSError:
+                st.error("Could not finish saving. Please try again.")
+            else:
+                st.rerun()
+        return
+    if hasattr(st, "iframe"):
+        st.iframe(movement_meter_html(active), height=365)
     else:
-        st.success("Movement complete. Make it count.")
-        st.caption("Review before saving. Distance is estimated unless you enter a measured value. Saved to the current Momentum day.")
-        with st.form("movement_review_" + active["id"]):
-            minutes = st.number_input("Active minutes", .01, 1440.0,
-                                       min(1440.0, max(.01, round(active["elapsed"] / 60, 2))), .5)
-            miles = st.number_input("Distance · miles", 0.0, 500.0,
-                                     min(500.0, round(movement_distance(active), 3)), .05, format="%.3f")
-            source = st.radio("Distance source", ["Pace estimate", "Entered measured distance"], horizontal=False)
-            credit = st.checkbox("Count active minutes toward today's Exercise", value=True)
-            st.caption("Exercise XP uses the existing 20 / 30 / 40 minute levels. Under 20m still saves your session; existing higher totals stay intact.")
-            if st.form_submit_button("✓ Save my session", type="primary", use_container_width=True):
-                result = movement_save_result(data, state, minutes, miles, source, credit)
-                st.session_state["movement_flash"] = f"{active['mode']} saved · {result['distance']:.2f} mi · {result['minutes']:g} min"
-                st.rerun()
-    if st.session_state.get("movement_flash"):
-        st.success(st.session_state.pop("movement_flash"))
-    if active:
-        with st.expander("Discard this session"):
-            st.caption("This clears the unfinished session without adding it to history.")
-            if st.button("Discard unsaved session", key="movement_discard"):
-                data["active"] = None
-                movement_store(data)
-                st.rerun()
-    if data["sessions"]:
-        with st.expander("Your recent movement", expanded=not bool(active)):
-            for row in reversed(data["sessions"][-5:]):
-                st.markdown(f"**{row['mode']} · {float(row['distance']):.2f} mi** — {float(row['minutes']):g} min")
-                st.caption(f"{row['date']} · {row['distance_source']}")
-    if st.button("← Back to Home", key="movement_home", use_container_width=True):
-        set_page("Home")
+        components.html(movement_meter_html(active), height=365, scrolling=False)
+    c1, c2 = st.columns(2)
+    running = active["status"] == "running"
+    if c1.button("Ⅱ" if running else "▶", key="compact_play_pause",
+                  help="Pause" if running else "Resume", use_container_width=True):
+        movement_transition(data, "pause" if running else "resume")
+        movement_store(data)
         st.rerun()
+    if c2.button("■", key="compact_stop", help="Stop and finish", use_container_width=True, type="primary"):
+        movement_request_stop(data)
+        st.rerun()
+
+
+def render_movement(state):
+    movement_window(state)
 
 
 def handle_command(text, state):
