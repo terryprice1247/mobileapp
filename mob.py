@@ -4498,7 +4498,7 @@ function tick(){
  document.getElementById('elapsed').textContent=String(mins).padStart(2,'0')+':'+String(secs).padStart(2,'0');
  document.getElementById('pace').textContent=Math.floor(cfg.pace)+':'+String(Math.round((cfg.pace%1)*60)).padStart(2,'0');
  document.getElementById('mode').textContent=cfg.mode.toUpperCase()+' / MOMENTUM';
- document.getElementById('status').textContent=cfg.running?'● IN MOTION':'Ⅱ PAUSED';
+ document.getElementById('status').textContent=cfg.running?'● IN MOTION':'⏸︎ PAUSED';
  document.getElementById('goal').textContent='GOAL '+cfg.goal.toFixed(2)+' MI · '+Math.floor(progress*100)+'%';
  document.getElementById('ring').style.setProperty('--angle',progress*360+'deg');
  document.getElementById('message').textContent=progress>=1?'Goal reached. Every extra step is yours.':progress>=.75?'Final stretch. Keep your rhythm.':progress>=.5?'Halfway there. You are doing the work.':progress>=.25?'A quarter down. Keep moving.':'One stretch at a time.';
@@ -4751,7 +4751,7 @@ def movement_window(state):
     with st.container(key="movement_meter_row"):
         left, meter, right = st.columns([1, 5, 1], gap="small", vertical_alignment="center")
         with left:
-            if st.button("Ⅱ" if running else "▶", key="compact_play_pause",
+            if st.button("⏸︎" if running else "▶", key="compact_play_pause",
                          help="Pause" if running else "Resume"):
                 movement_transition(data, "pause" if running else "resume")
                 movement_store(data)
