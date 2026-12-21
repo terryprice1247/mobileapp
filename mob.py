@@ -8,6 +8,9 @@ import urllib.request
 import urllib.error
 import shutil
 import calendar
+import time
+import uuid
+import math
 from pathlib import Path
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -4376,9 +4379,252 @@ def command_help_text():
         "correct Spanish 20 — set today's total to 20 minutes\n"
         "remove Spanish — clear today's Spanish time\n"
         "undo last log — undo the latest task-time edit\n"
+        "lets run / going for a walk — start the pace-based tracker\n"
+        "tracker — open Walk / Run settings or your active session\n"
         "push / video / audio — play a clip\n"
         "history / end day — view history or close a completed day"
     )
+
+
+# Walk / Run: pace-based estimates. No GPS or step sensor is used.
+def movement_command(text):
+    low = re.sub(r"[’']", "", str(text).lower()).strip().rstrip(".!?")
+    if re.fullmatch(r"(?:im |i am )?going (?:for |on )?(?:a )?(run|walk)", low):
+        return "Walk" if low.endswith("walk") else "Run"
+    if re.fullmatch(r"(?:lets|let us|start|begin) (?:a )?(run|walk|running|walking)", low):
+        return "Walk" if re.search(r"walk", low) else "Run"
+    return None
+
+
+def movement_load():
+    raw = load_json(DATA_DIR / "movement_sessions.json", {})
+    if not isinstance(raw, dict):
+        raw = {}
+    raw.setdefault("settings", {"Run": 12.0, "Walk": 20.0, "goal": 1.0})
+    raw.setdefault("active", None)
+    raw.setdefault("sessions", [])
+    return raw
+
+
+def movement_store(data):
+    # Atomic replacement keeps the last complete record if writing is interrupted.
+    path = DATA_DIR / "movement_sessions.json"
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def movement_elapsed(active, now=None):
+    now = time.time() if now is None else now
+    seconds = float(active.get("elapsed", 0))
+    if active.get("status") == "running":
+        seconds += max(0.0, now - float(active["started_at"]))
+    return max(0.0, seconds)
+
+
+def movement_distance(active, now=None):
+    return movement_elapsed(active, now) / (60.0 * float(active["pace"]))
+
+
+def movement_start(data, mode, pace, goal, now=None):
+    if data.get("active"):
+        return False
+    pace, goal = float(pace), float(goal)
+    if mode not in {"Run", "Walk"} or not 3 <= pace <= 60 or not .1 <= goal <= 100:
+        raise ValueError("Choose a valid mode, pace, and distance goal.")
+    now = time.time() if now is None else now
+    data["settings"][mode] = pace
+    data["settings"]["goal"] = goal
+    data["active"] = {
+        "id": uuid.uuid4().hex, "mode": mode, "pace": pace, "goal": goal,
+        "elapsed": 0.0, "started_at": now, "created_at": now,
+        "status": "running", "board_date": today_key(),
+    }
+    return True
+
+
+def movement_transition(data, action, now=None):
+    active = data.get("active")
+    if not active:
+        return False
+    now = time.time() if now is None else now
+    status = active["status"]
+    if action == "pause" and status == "running":
+        active["elapsed"] = movement_elapsed(active, now)
+        active["status"] = "paused"
+    elif action == "resume" and status == "paused":
+        active["started_at"] = now
+        active["status"] = "running"
+    elif action == "finish" and status in {"running", "paused"}:
+        active["elapsed"] = movement_elapsed(active, now)
+        active["status"] = "review"
+        active["finished_at"] = now
+    else:
+        return False
+    return True
+
+
+def movement_meter_html(active, now=None):
+    now = time.time() if now is None else now
+    config = json.dumps({
+        "elapsed": movement_elapsed(active, now), "pace": active["pace"],
+        "goal": active["goal"], "running": active["status"] == "running",
+        "mode": active["mode"],
+    })
+    return '''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;background:transparent;color:#f6f5ff;font-family:system-ui,sans-serif}
+.card{max-width:520px;margin:auto;padding:24px 18px;border:1px solid #645099;border-radius:26px;background:radial-gradient(ellipse at top,#30204b,#0c101d 65%);text-align:center}
+.top{display:flex;justify-content:space-between;font-size:11px;letter-spacing:2px;color:#c6b2e8;font-weight:800}.status{color:#79e3c4;letter-spacing:1px}
+.ring{--angle:0deg;margin:22px auto 16px;width:226px;height:226px;border-radius:50%;padding:9px;background:conic-gradient(from -90deg,#ff5268 0deg,#a24bff var(--angle),#252b3d var(--angle));box-shadow:0 0 38px #8b43ca22}
+.inner{height:100%;border-radius:50%;background:#101321;display:flex;flex-direction:column;justify-content:center}
+.distance{font-size:57px;font-weight:850;letter-spacing:-3px;font-variant-numeric:tabular-nums;line-height:1.1}.unit{font-size:11px;color:#bba9d5;letter-spacing:2px;margin-top:7px}
+.goal{font-size:12px;color:#a8adc1;margin-top:12px}.stats{display:flex;justify-content:space-around;border-top:1px solid #ffffff16;padding-top:18px;margin-top:15px}
+.value{font-size:24px;font-weight:750;font-variant-numeric:tabular-nums}.label{font-size:10px;letter-spacing:1.6px;color:#b1acc2;margin-top:3px}
+.message{font-size:13px;color:#dfc9ff;min-height:20px;margin:14px 0 0}.note{font-size:11px;color:#9a9eb4;margin:10px 0 0}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style></head><body><div class="card">
+<div class="top"><span id="mode">MOVE SESSION</span><span class="status" id="status"></span></div>
+<div class="ring" id="ring"><div class="inner"><div class="distance" id="distance">0.00</div><div class="unit">ESTIMATED MILES</div><div class="goal" id="goal"></div></div></div>
+<div class="stats"><div><div class="value" id="elapsed">00:00</div><div class="label">ACTIVE TIME</div></div><div><div class="value" id="pace"></div><div class="label">MIN / MILE</div></div></div>
+<p class="message" id="message"></p><p class="note">Pace-based estimate · no GPS or step tracking</p></div>
+<script>
+const cfg=CONFIG; const opened=Date.now();
+function tick(){
+ const seconds=cfg.elapsed+(cfg.running?Math.max(0,Date.now()-opened)/1000:0);
+ const miles=seconds/(60*cfg.pace), progress=Math.min(1,miles/cfg.goal);
+ document.getElementById('distance').textContent=miles.toFixed(2);
+ const whole=Math.floor(seconds), mins=Math.floor(whole/60), secs=whole%60;
+ document.getElementById('elapsed').textContent=String(mins).padStart(2,'0')+':'+String(secs).padStart(2,'0');
+ document.getElementById('pace').textContent=Math.floor(cfg.pace)+':'+String(Math.round((cfg.pace%1)*60)).padStart(2,'0');
+ document.getElementById('mode').textContent=cfg.mode.toUpperCase()+' / MOMENTUM';
+ document.getElementById('status').textContent=cfg.running?'● IN MOTION':'Ⅱ PAUSED';
+ document.getElementById('goal').textContent='GOAL '+cfg.goal.toFixed(2)+' MI · '+Math.floor(progress*100)+'%';
+ document.getElementById('ring').style.setProperty('--angle',progress*360+'deg');
+ document.getElementById('message').textContent=progress>=1?'Goal reached. Every extra step is yours.':progress>=.75?'Final stretch. Keep your rhythm.':progress>=.5?'Halfway there. You are doing the work.':progress>=.25?'A quarter down. Keep moving.':'One stretch at a time.';
+}tick();setInterval(tick,250);
+</script></body></html>'''.replace("CONFIG", config)
+
+
+def movement_save_result(data, state, minutes, miles, distance_source, credit):
+    active = data.get("active")
+    if not active or active.get("status") != "review":
+        raise ValueError("Finish a session before saving it.")
+    minutes, miles = float(minutes), float(miles)
+    if not math.isfinite(minutes) or not math.isfinite(miles) or not 0 < minutes <= 1440 or not 0 <= miles <= 500:
+        raise ValueError("Use 0–500 miles and an active time above zero, up to 1,440 minutes.")
+    sid = active["id"]
+    entry = {
+        "done": True, "minutes": round(minutes, 2), "distance": round(miles, 3),
+        "distance_source": distance_source, "pace_setting": active["pace"], "sets": [],
+    }
+    history = load_workout_history()
+    # A retry after interrupted saving must never add the workout twice.
+    if not any(row.get("movement_id") == sid for row in history if isinstance(row, dict)):
+        history.append({"movement_id": sid, "date": state["date"],
+                        "saved_at": momentum_now().isoformat(), "groups": ["Cardio"],
+                        "exercises": {active["mode"]: entry}, "new_pbs": []})
+        save_json(WORKOUT_LOG_FILE, history[-250:])
+    applied = state.setdefault("movement_saved_ids", [])
+    if sid not in applied:
+        # Store session details without replacing any strength or treadmill log.
+        state.setdefault("workout", {})[active["mode"]] = entry
+        if credit:
+            canonical = "Complete Workout"
+            previous = state.get("durations", {}).get(canonical, 0)
+            target = max(previous, normalize_task_duration(canonical, minutes))
+            remember_log_change(state, canonical, previous, target)
+            state.setdefault("durations", {})[canonical] = target
+            st.session_state.pop(f"dur_{canonical}", None)
+        applied.append(sid)
+        state["movement_saved_ids"] = applied[-100:]
+        save_state(state)
+        save_progress_to_history(state)
+    if not any(row["id"] == sid for row in data["sessions"]):
+        data["sessions"].append({**active, **entry, "date": state["date"]})
+        data["sessions"] = data["sessions"][-250:]
+    data["active"] = None
+    movement_store(data)
+    return entry
+
+
+def render_movement(state):
+    data = movement_load()
+    active = data.get("active")
+    st.markdown("### Walk / Run")
+    st.caption("Your pace. Your distance. One session at a time.")
+    if not active:
+        total = sum(float(row.get("distance", 0)) for row in data["sessions"])
+        left, right = st.columns(2)
+        left.metric("Saved miles", f"{total:.2f}")
+        right.metric("Sessions", len(data["sessions"]))
+        with st.form("movement_setup"):
+            mode = st.radio("Today's movement", ["Run", "Walk"], horizontal=True,
+                            index=0 if st.session_state.get("movement_mode", "Run") == "Run" else 1)
+            # Show both settings so changing mode never silently uses the other pace.
+            c1, c2 = st.columns(2)
+            run_pace = c1.number_input("Run · minutes per mile", 3.0, 60.0,
+                                       float(data["settings"].get("Run", 12)), .5)
+            walk_pace = c2.number_input("Walk · minutes per mile", 3.0, 60.0,
+                                        float(data["settings"].get("Walk", 20)), .5)
+            goal = st.number_input("Distance goal · miles", .1, 100.0,
+                                   float(data["settings"].get("goal", 1)), .25)
+            st.caption("Example: 12 min/mile estimates 0.50 miles after 6 active minutes.")
+            if st.form_submit_button("▶ Let's move", use_container_width=True, type="primary"):
+                data["settings"].update({"Run": run_pace, "Walk": walk_pace})
+                movement_start(data, mode, run_pace if mode == "Run" else walk_pace, goal)
+                movement_store(data)
+                st.rerun()
+    elif active["status"] in {"running", "paused"}:
+        if hasattr(st, "iframe"):
+            st.iframe(movement_meter_html(active), height=455)
+        else:
+            components.html(movement_meter_html(active), height=455, scrolling=False)
+        st.caption("The timer continues while you are away. Pause when you stop moving; review the totals before saving.")
+        if movement_elapsed(active) > 3600:
+            st.info("This session has been open over an hour. If you left it running, adjust the active time when you finish.")
+        c1, c2 = st.columns(2)
+        action = "pause" if active["status"] == "running" else "resume"
+        if c1.button("Ⅱ Pause" if action == "pause" else "▶ Resume", use_container_width=True):
+            movement_transition(data, action)
+            movement_store(data)
+            st.rerun()
+        if c2.button("🏁 Finish", type="primary", use_container_width=True):
+            movement_transition(data, "finish")
+            movement_store(data)
+            st.rerun()
+    else:
+        st.success("Movement complete. Make it count.")
+        st.caption("Review before saving. Distance is estimated unless you enter a measured value. Saved to the current Momentum day.")
+        with st.form("movement_review_" + active["id"]):
+            minutes = st.number_input("Active minutes", .01, 1440.0,
+                                       min(1440.0, max(.01, round(active["elapsed"] / 60, 2))), .5)
+            miles = st.number_input("Distance · miles", 0.0, 500.0,
+                                     min(500.0, round(movement_distance(active), 3)), .05, format="%.3f")
+            source = st.radio("Distance source", ["Pace estimate", "Entered measured distance"], horizontal=False)
+            credit = st.checkbox("Count active minutes toward today's Exercise", value=True)
+            st.caption("Exercise XP uses the existing 20 / 30 / 40 minute levels. Under 20m still saves your session; existing higher totals stay intact.")
+            if st.form_submit_button("✓ Save my session", type="primary", use_container_width=True):
+                result = movement_save_result(data, state, minutes, miles, source, credit)
+                st.session_state["movement_flash"] = f"{active['mode']} saved · {result['distance']:.2f} mi · {result['minutes']:g} min"
+                st.rerun()
+    if st.session_state.get("movement_flash"):
+        st.success(st.session_state.pop("movement_flash"))
+    if active:
+        with st.expander("Discard this session"):
+            st.caption("This clears the unfinished session without adding it to history.")
+            if st.button("Discard unsaved session", key="movement_discard"):
+                data["active"] = None
+                movement_store(data)
+                st.rerun()
+    if data["sessions"]:
+        with st.expander("Your recent movement", expanded=not bool(active)):
+            for row in reversed(data["sessions"][-5:]):
+                st.markdown(f"**{row['mode']} · {float(row['distance']):.2f} mi** — {float(row['minutes']):g} min")
+                st.caption(f"{row['date']} · {row['distance_source']}")
+    if st.button("← Back to Home", key="movement_home", use_container_width=True):
+        set_page("Home")
+        st.rerun()
 
 
 def handle_command(text, state):
@@ -4386,6 +4632,16 @@ def handle_command(text, state):
     if not cleaned:
         return "Type a command or tap a suggestion."
     low = cleaned.lower()
+
+    movement_mode = movement_command(cleaned)
+    if movement_mode or low.strip().rstrip(".!?") in {"walk / run", "walk/run", "tracker", "movement"}:
+        data = movement_load()
+        if movement_mode:
+            movement_start(data, movement_mode, data["settings"].get(movement_mode, 12 if movement_mode == "Run" else 20),
+                           data["settings"].get("goal", 1))
+            movement_store(data)
+        set_page("Move")
+        return "Walk / Run ready. Your saved pace is used; distance is estimated. Pause when you stop moving."
 
     if low in {"help", "commands"}:
         return command_help_text()
@@ -5022,6 +5278,13 @@ def render_home(state):
     render_chat_log(state)
     auto_scroll_chat()
     render_active_push()
+
+    movement_data = movement_load()
+    movement_active = movement_data.get("active")
+    movement_label = "▶ Return to your session" if movement_active else "👟 Walk / Run"
+    if st.button(movement_label, key="home_movement", use_container_width=True):
+        set_page("Move")
+        st.rerun()
 
     with st.form("chat_form", clear_on_submit=True):
         user_msg = st.text_input(
@@ -5901,6 +6164,10 @@ def workout_log_button(key):
 
 
 def render_tasks(state):
+    if st.button("👟 Walk / Run · open live tracker", key="tasks_movement", use_container_width=True):
+        set_page("Move")
+        st.rerun()
+
     st.markdown("<div class='controlLabel'>ENERGY</div>", unsafe_allow_html=True)
     energy_current = state.get("energy", "Normal")
     energy = st.radio(
@@ -6869,6 +7136,8 @@ tab = render_mobile_nav()
 
 if tab == "Home":
     render_home(state)
+elif tab == "Move":
+    render_movement(state)
 elif tab == "Tasks":
     render_tasks(state)
 elif tab == "Alerts":
