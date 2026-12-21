@@ -4474,9 +4474,9 @@ def movement_meter_html(active, now=None):
     return '''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 *{box-sizing:border-box}body{margin:0;background:transparent;color:#f6f5ff;font-family:system-ui,sans-serif}
-.card{max-width:520px;margin:auto;padding:16px 14px;border:1px solid #645099;border-radius:26px;background:radial-gradient(ellipse at top,#30204b,#0c101d 65%);text-align:center}
-.top{display:flex;justify-content:space-between;font-size:11px;letter-spacing:2px;color:#c6b2e8;font-weight:800}.status{color:#79e3c4;letter-spacing:1px}
-.ring{--angle:0deg;margin:12px auto 10px;width:180px;height:180px;border-radius:50%;padding:9px;background:conic-gradient(from -90deg,#ff5268 0deg,#a24bff var(--angle),#252b3d var(--angle));box-shadow:0 0 38px #8b43ca22}
+.card{max-width:520px;margin:auto;padding:12px 8px;border:1px solid #645099;border-radius:26px;background:radial-gradient(ellipse at top,#30204b,#0c101d 65%);text-align:center}
+.top{display:flex;justify-content:space-between;font-size:10px;letter-spacing:1px;color:#c6b2e8;font-weight:800}.status{color:#79e3c4;letter-spacing:1px}
+.ring{--angle:0deg;margin:12px auto 10px;width:min(180px,calc(100vw - 22px));height:min(180px,calc(100vw - 22px));border-radius:50%;padding:9px;background:conic-gradient(from -90deg,#ff5268 0deg,#a24bff var(--angle),#252b3d var(--angle));box-shadow:0 0 38px #8b43ca22}
 .inner{height:100%;border-radius:50%;background:#101321;display:flex;flex-direction:column;justify-content:center}
 .distance{color:#63e4ff;font-size:48px;font-weight:850;letter-spacing:-3px;font-variant-numeric:tabular-nums;line-height:1.1}.unit{font-size:11px;color:#bba9d5;letter-spacing:2px;margin-top:7px}
 .goal{font-size:12px;color:#a8adc1;margin-top:12px}.stats{display:flex;justify-content:space-around;border-top:1px solid #ffffff16;padding-top:12px;margin-top:10px}
@@ -4636,6 +4636,30 @@ def movement_window(state):
         div[role="dialog"]:has(.movement-window-marker) .st-key-compact_play_pause button p {
             color: #ffffff !important; font-size: 26px !important; font-weight: 800 !important;
         }
+        div[role="dialog"]:has(.movement-window-marker) [data-testid="stDialogHeader"] {
+            justify-content: center !important; text-align: center !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) :is(h2,h3),
+        div[role="dialog"]:has(.movement-window-marker) [data-testid="stCaptionContainer"] {
+            text-align: center !important; width: 100% !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) .st-key-movement_meter_row [data-testid="stHorizontalBlock"] {
+            flex-wrap: nowrap !important; align-items: center !important; gap: 6px !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) :is(.st-key-compact_play_pause,.st-key-compact_stop) button {
+            width: 42px !important; min-width: 42px !important; max-width: 42px !important;
+            height: 44px !important; min-height: 44px !important; max-height: 44px !important;
+            padding: 0 !important; border-radius: 12px !important;
+            display: flex !important; align-items: center !important; justify-content: center !important;
+            box-sizing: border-box !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) :is(.st-key-compact_play_pause,.st-key-compact_stop) button p {
+            margin: 0 !important; padding: 0 !important; font-size: 22px !important;
+            line-height: 1 !important; color: #ffffff !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) .st-key-compact_stop button {
+            background: #ff4d57 !important; border: 1px solid #ff737b !important;
+        }
         .movement-finish {text-align:center;padding:12px 0 8px;}
         div[role="dialog"]:has(.movement-window-marker) .movement-finish-distance {
             color: #63e4ff !important; font-size: clamp(56px,16vw,80px) !important;
@@ -4723,20 +4747,24 @@ def movement_window(state):
             else:
                 st.rerun()
         return
-    if hasattr(st, "iframe"):
-        st.iframe(movement_meter_html(active), height=365)
-    else:
-        components.html(movement_meter_html(active), height=365, scrolling=False)
-    c1, c2 = st.columns(2)
     running = active["status"] == "running"
-    if c1.button("Ⅱ" if running else "▶", key="compact_play_pause",
-                  help="Pause" if running else "Resume", use_container_width=True):
-        movement_transition(data, "pause" if running else "resume")
-        movement_store(data)
-        st.rerun()
-    if c2.button("■", key="compact_stop", help="Stop and finish", use_container_width=True, type="primary"):
-        movement_request_stop(data)
-        st.rerun()
+    with st.container(key="movement_meter_row"):
+        left, meter, right = st.columns([1, 5, 1], gap="small", vertical_alignment="center")
+        with left:
+            if st.button("Ⅱ" if running else "▶", key="compact_play_pause",
+                         help="Pause" if running else "Resume"):
+                movement_transition(data, "pause" if running else "resume")
+                movement_store(data)
+                st.rerun()
+        with meter:
+            if hasattr(st, "iframe"):
+                st.iframe(movement_meter_html(active), height=345)
+            else:
+                components.html(movement_meter_html(active), height=345, scrolling=False)
+        with right:
+            if st.button("■", key="compact_stop", help="Stop and finish", type="primary"):
+                movement_request_stop(data)
+                st.rerun()
 
 
 def render_movement(state):
