@@ -4478,7 +4478,7 @@ def movement_meter_html(active, now=None):
 .top{display:flex;justify-content:space-between;font-size:11px;letter-spacing:2px;color:#c6b2e8;font-weight:800}.status{color:#79e3c4;letter-spacing:1px}
 .ring{--angle:0deg;margin:12px auto 10px;width:180px;height:180px;border-radius:50%;padding:9px;background:conic-gradient(from -90deg,#ff5268 0deg,#a24bff var(--angle),#252b3d var(--angle));box-shadow:0 0 38px #8b43ca22}
 .inner{height:100%;border-radius:50%;background:#101321;display:flex;flex-direction:column;justify-content:center}
-.distance{font-size:48px;font-weight:850;letter-spacing:-3px;font-variant-numeric:tabular-nums;line-height:1.1}.unit{font-size:11px;color:#bba9d5;letter-spacing:2px;margin-top:7px}
+.distance{color:#63e4ff;font-size:48px;font-weight:850;letter-spacing:-3px;font-variant-numeric:tabular-nums;line-height:1.1}.unit{font-size:11px;color:#bba9d5;letter-spacing:2px;margin-top:7px}
 .goal{font-size:12px;color:#a8adc1;margin-top:12px}.stats{display:flex;justify-content:space-around;border-top:1px solid #ffffff16;padding-top:12px;margin-top:10px}
 .value{font-size:24px;font-weight:750;font-variant-numeric:tabular-nums}.label{font-size:10px;letter-spacing:1.6px;color:#b1acc2;margin-top:3px}
 .message{display:none;font-size:13px;color:#dfc9ff;min-height:18px;margin:10px 0 0}.note{font-size:11px;color:#9a9eb4;margin:8px 0 0}
@@ -4626,10 +4626,36 @@ def movement_window(state):
         div[role="dialog"]:has(.movement-window-marker) button p {
             color: #ffffff !important; font-size: 18px !important;
         }
-        .movement-reward {text-align:center;padding:12px 0 6px;}
+        div[role="dialog"]:has(.movement-window-marker) .st-key-compact_play_pause button {
+            background: #1769d2 !important; border: 1px solid #60a5fa !important;
+            color: #ffffff !important; box-shadow: 0 0 14px #1769d233 !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) .st-key-compact_play_pause button:hover {
+            background: #1257b0 !important;
+        }
+        div[role="dialog"]:has(.movement-window-marker) .st-key-compact_play_pause button p {
+            color: #ffffff !important; font-size: 26px !important; font-weight: 800 !important;
+        }
+        .movement-finish {text-align:center;padding:12px 0 8px;}
+        div[role="dialog"]:has(.movement-window-marker) .movement-finish-distance {
+            color: #63e4ff !important; font-size: clamp(56px,16vw,80px) !important;
+            font-weight: 800 !important; line-height: 1.15 !important;
+            font-variant-numeric: tabular-nums; letter-spacing: -2px;
+            text-shadow: 0 0 22px #63e4ff33;
+            animation: movement-distance-pop .6s ease-out;
+        }
+        .movement-finish-label {font-size:13px;letter-spacing:2px;color:#c7d3e8;margin:8px 0;}
+        .movement-finish-time {font-size:20px;font-weight:700;color:#f7f9ff;margin-top:16px;}
+        @keyframes movement-distance-pop {
+            0% {transform:scale(.85);opacity:.4}
+            65% {transform:scale(1.08);opacity:1}
+            100% {transform:scale(1);opacity:1}
+        }
+        @media(prefers-reduced-motion:reduce){.movement-finish-distance{animation:none!important}}
+        .movement-reward {text-align:center;padding:10px 0 6px;}
         .movement-reward-badge {display:inline-flex;align-items:center;justify-content:center;
-            width:64px;height:64px;border-radius:50%;background:linear-gradient(135deg,#ff5268,#a24bff);
-            color:white;font-size:34px;font-weight:bold;box-shadow:0 0 24px #a24bff55;
+            width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,#ff5268,#a24bff);
+            color:white;font-size:23px;font-weight:bold;box-shadow:0 0 24px #a24bff55;
             animation:movement-reward-pop .45s ease-out;}
         .movement-reward p {margin:12px 0 4px;font-weight:700;}
         @keyframes movement-reward-pop {from{transform:scale(.65);opacity:.3}to{transform:scale(1);opacity:1}}
@@ -4646,11 +4672,15 @@ def movement_window(state):
             if state.get("voice_enabled", True) and state.get("voice_auto", True):
                 queue_companion_voice(state, "Good job! You showed up and put in the work.",
                                       f"movement_complete_{reward_id}", autoplay=True)
+        verb = "ran" if result["mode"] == "Run" else "walked"
+        st.markdown(
+            f'<div class="movement-finish" aria-label="You {verb} approximately {result["distance"]:.2f} miles">'
+            f'<div class="movement-finish-distance">{result["distance"]:.2f}</div>'
+            '<div class="movement-finish-label">ESTIMATED MILES</div>'
+            f'<div class="movement-finish-time">Time: {movement_clock(result["seconds"])}</div>'
+            '</div>', unsafe_allow_html=True)
         st.markdown('<div class="movement-reward"><div class="movement-reward-badge">✓</div>'
                     '<p>Good job. You showed up.</p></div>', unsafe_allow_html=True)
-        verb = "ran" if result["mode"] == "Run" else "walked"
-        st.markdown(f"### You {verb} approximately {result['distance']:.2f} miles.")
-        st.markdown(f"**Time: {movement_clock(result['seconds'])}**")
         st.caption("Saved · distance estimated from your pace")
         if st.button("Done", key="move_done", use_container_width=True, type="primary"):
             st.session_state.pop("movement_result", None)
