@@ -4379,7 +4379,7 @@ def command_help_text():
         "correct Spanish 20 — set today's total to 20 minutes\n"
         "remove Spanish — clear today's Spanish time\n"
         "undo last log — undo the latest task-time edit\n"
-        "lets run / going for a walk — start the pace-based tracker\n"
+        "lets run / going for a walk — open the motion step counter\n"
         "tracker — open Walk / Run settings or your active session\n"
         "push / video / audio — play a clip\n"
         "history / end day — view history or close a completed day"
@@ -4417,28 +4417,34 @@ def movement_store(data):
 def movement_elapsed(active, now=None):
     now = time.time() if now is None else now
     seconds = float(active.get("elapsed", 0))
-    if active.get("status") == "running":
+    if active.get("measurement") != "motion" and active.get("status") == "running":
         seconds += max(0.0, now - float(active["started_at"]))
     return max(0.0, seconds)
 
 
 def movement_distance(active, now=None):
+    if active.get("measurement") == "motion":
+        return int(active.get("steps", 0)) * float(active["step_inches"]) / 63360.0
     return movement_elapsed(active, now) / (60.0 * float(active["pace"]))
 
 
 def movement_start(data, mode, pace, goal, now=None):
+    # Keep the call signature for existing launchers; pace no longer drives distance.
     if data.get("active"):
         return False
-    pace, goal = float(pace), float(goal)
-    if mode not in {"Run", "Walk"} or not 3 <= pace <= 60 or not .1 <= goal <= 100:
-        raise ValueError("Choose a valid mode, pace, and distance goal.")
+    goal = float(goal)
+    if mode not in {"Run", "Walk"} or not math.isfinite(goal) or not .1 <= goal <= 100:
+        raise ValueError("Choose a valid movement and distance goal.")
+    step_inches = float(data["settings"].get(mode + "_step_inches", 32 if mode == "Run" else 27))
+    if not math.isfinite(step_inches) or not 12 <= step_inches <= 60:
+        raise ValueError("Choose a step length between 12 and 60 inches.")
     now = time.time() if now is None else now
-    data["settings"][mode] = pace
     data["settings"]["goal"] = goal
     data["active"] = {
-        "id": uuid.uuid4().hex, "mode": mode, "pace": pace, "goal": goal,
+        "id": uuid.uuid4().hex, "mode": mode, "goal": goal,
+        "measurement": "motion", "steps": 0, "step_inches": step_inches, "sensor_seq": 0,
         "elapsed": 0.0, "started_at": now, "created_at": now,
-        "status": "running", "board_date": today_key(),
+        "status": "paused", "board_date": today_key(),
     }
     return True
 
@@ -4515,8 +4521,10 @@ def movement_save_result(data, state, minutes, miles, distance_source, credit):
         raise ValueError("Use 0–500 miles and an active time above zero, up to 1,440 minutes.")
     sid = active["id"]
     entry = {
-        "done": True, "minutes": round(minutes, 2), "distance": round(miles, 3),
-        "distance_source": distance_source, "pace_setting": active["pace"], "sets": [],
+        "done": active.get("measurement") != "motion" or active.get("steps", 0) > 0, "minutes": round(minutes, 2), "distance": round(miles, 3),
+        "distance_source": distance_source, "pace_setting": active.get("pace"), "sets": [],
+        "steps": int(active.get("steps", 0)), "measurement": active.get("measurement", "pace"),
+        "step_inches": active.get("step_inches"),
     }
     history = load_workout_history()
     # A retry after interrupted saving must never add the workout twice.
@@ -4580,11 +4588,56 @@ def movement_finish_compact(data, state):
         movement_store(data)
     elapsed = movement_elapsed(active)
     summary = {"mode": active["mode"], "seconds": elapsed,
-               "distance": movement_distance(active)}
+               "distance": movement_distance(active), "steps": int(active.get("steps", 0))}
     movement_save_result(data, state, max(elapsed / 60, .000001),
-                         summary["distance"], "Pace estimate", True)
+                         summary["distance"], "Detected motion steps × step length", summary["steps"] > 0)
     st.session_state["movement_result"] = summary
-    st.session_state["movement_reward_pending"] = active["id"]
+    if summary["steps"] > 0:
+        st.session_state["movement_reward_pending"] = active["id"]
+    else:
+        st.session_state.pop("movement_reward_pending", None)
+
+
+MOTION_COMPONENT_HTML = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>\n*{box-sizing:border-box}body{margin:0;color:#f7f9ff;font:14px Arial,Helvetica,sans-serif;background:transparent}.shell{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:7px;align-items:center}.card{border:1px solid #65508b;border-radius:22px;background:radial-gradient(ellipse at top,#30204b,#101725 65%);padding:14px 8px;text-align:center}.top{display:flex;justify-content:space-between;gap:5px;font-size:10px;font-weight:700;color:#c9b4e6;letter-spacing:.6px}#status{color:#8be9cd}.ring{--progress:0deg;width:min(172px,calc(100vw - 132px));height:min(172px,calc(100vw - 132px));margin:16px auto 12px;padding:7px;border-radius:50%;background:conic-gradient(from -90deg,#ff5268,#a24bff var(--progress),#252b3d var(--progress))}.inner{height:100%;border-radius:50%;background:#101725;display:flex;flex-direction:column;justify-content:center}#distance{color:#63e4ff;font-size:44px;font-weight:800;letter-spacing:-1px;font-variant-numeric:tabular-nums}.label{font-size:10px;letter-spacing:1px;color:#c7d3e8;margin-top:5px}.stats{display:flex;justify-content:space-around;border-top:1px solid #ffffff20;padding-top:12px}.value{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}#note{margin:10px 0 0;font-size:12px;color:#c7d3e8;line-height:1.4;min-height:34px}button{width:42px;height:44px;border-radius:12px;border:1px solid #60a5fa;background:#1769d2;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;touch-action:manipulation}button:disabled{opacity:.45;cursor:default}button svg{width:22px;height:22px;fill:currentColor}#stop{background:#ff4d57;border-color:#ff737b}#notice{text-align:center;font-size:12px;color:#c7d3e8;margin:10px 0 0;line-height:1.4}#distanceSource{margin-top:8px;font-size:11px;color:#c7d3e8}button:focus-visible{outline:3px solid #fff;outline-offset:2px}\n</style></head><body><div class="shell"><button id="play" aria-label="Enable motion and start" title="Enable motion and start"></button><div class="card"><div class="top"><span id="mode">MOTION</span><span id="status">READY</span></div><div class="ring" id="ring"><div class="inner"><div id="distance">0.00</div><div class="label">ESTIMATED MILES</div><div id="goal" class="label"></div></div></div><div class="stats"><div><div id="steps" class="value">0</div><div class="label">DETECTED STEPS</div></div><div><div id="elapsed" class="value">0:00</div><div class="label">ACTIVE TIME</div></div></div><div id="distanceSource">Steps × your step length</div><p id="note">Tap blue play to enable motion.</p></div><button id="stop" aria-label="Stop session" title="Stop session"></button></div><div id="notice">Keep Momentum open and your screen on. Locking or leaving pauses tracking.</div>\n<script>\n\'use strict\';\n// Gravity removal plus a rising threshold and refractory period.\n// This is a prototype step detector, not the iPhone\'s native CMPedometer API.\nclass StepDetector {\n constructor(){this.gravity=null;this.smooth=0;this.armed=true;this.lastStep=-Infinity;this.lastSample=null;this.warmUntil=0;}\n reset(){this.gravity=null;this.smooth=0;this.armed=true;this.lastStep=-Infinity;this.lastSample=null;}\n add(magnitude,t){\n  if(!Number.isFinite(magnitude)||magnitude<1||magnitude>40)return false;\n  if(this.gravity===null){this.gravity=magnitude;this.lastSample=t;this.warmUntil=t+800;return false;}\n  const dt=Math.max(1,Math.min(100,t-this.lastSample));this.lastSample=t;\n  const alpha=1-Math.exp(-dt/500);this.gravity+=alpha*(magnitude-this.gravity);\n  this.smooth=.6*this.smooth+.4*(magnitude-this.gravity);\n  if(this.smooth<.15)this.armed=true;\n  if(t<this.warmUntil)return false;\n  if(this.armed&&this.smooth>1.0&&t-this.lastStep>=280){this.lastStep=t;this.armed=false;return true;}\n  return false;\n }\n}\nconst $=id=>document.getElementById(id);\nconst playSvg=\'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>\';\nconst pauseSvg=\'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>\';\n$(\'play\').innerHTML=playSvg;$(\'stop\').innerHTML=\'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg>\';\nlet cfg=null,steps=0,elapsed=0,running=false,waiting=false,segment=0,sequence=0,lastSampleAt=0,lastSent=0,closing=false,wake=null;\nconst detector=new StepDetector();\nfunction post(type,extra={}){window.parent.postMessage({isStreamlitMessage:true,type,...extra},\'*\');}\nfunction seconds(){return elapsed+(running?Math.max(0,performance.now()-segment)/1000:0);}\nfunction snapshot(action=\'checkpoint\'){\n return {id:cfg.id,seq:++sequence,steps,elapsed:seconds(),status:running?\'running\':\'paused\',action};\n}\nfunction cache(){if(!cfg)return;try{localStorage.setItem(\'momentum_motion_\'+cfg.id,JSON.stringify({steps,elapsed:seconds(),seq:sequence}));}catch(e){}}\nfunction send(action=\'checkpoint\'){if(!cfg)return;const value=snapshot(action);cache();post(\'streamlit:setComponentValue\',{value,dataType:\'json\'});lastSent=performance.now();}\nfunction render(){\n if(!cfg)return;const miles=steps*cfg.step_inches/63360;\n $(\'mode\').textContent=cfg.mode.toUpperCase()+\' / MOTION\';$(\'distance\').textContent=miles.toFixed(2);\n $(\'steps\').textContent=String(steps);const whole=Math.floor(seconds());$(\'elapsed\').textContent=Math.floor(whole/60)+\':\'+String(whole%60).padStart(2,\'0\');\n $(\'goal\').textContent=\'GOAL \'+cfg.goal.toFixed(2)+\' MI\';$(\'ring\').style.setProperty(\'--progress\',Math.min(1,miles/cfg.goal)*360+\'deg\');\n $(\'status\').textContent=running?\'IN MOTION\':waiting?\'CONNECTING\':\'PAUSED\';\n $(\'play\').innerHTML=running||waiting?pauseSvg:playSvg;$(\'play\').setAttribute(\'aria-label\',running||waiting?\'Pause\':\'Enable motion and start\');\n}\nfunction pause(message,action=\'checkpoint\'){\n if(running)elapsed=seconds();running=false;waiting=false;segment=0;detector.reset();\n if(wake){wake.release().catch(()=>{});wake=null;}\n if(message)$(\'note\').textContent=message;\n cache();send(action);render();\n}\nfunction receiveMotion(event){\n if(!(running||waiting)||document.hidden)return;\n const a=event.accelerationIncludingGravity;\n if(!a||![a.x,a.y,a.z].every(v=>typeof v===\'number\'&&Number.isFinite(v)))return;\n lastSampleAt=performance.now();\n if(waiting){waiting=false;running=true;segment=performance.now();$(\'note\').textContent=\'Motion connected. Walk normally with the phone on you.\';send();}\n if(detector.add(Math.hypot(a.x,a.y,a.z),performance.now())){steps++;cache();render();}\n}\nasync function start(){\n if(!cfg||closing)return;\n if(running||waiting){pause(\'Paused. Tap play to continue.\');return;}\n if(!window.isSecureContext){$(\'note\').textContent=\'Motion requires HTTPS. Open your secure Momentum link.\';return;}\n if(typeof DeviceMotionEvent===\'undefined\'){$(\'note\').textContent=\'This browser does not supply motion data. Try Safari on your iPhone.\';return;}\n try{\n  if(typeof DeviceMotionEvent.requestPermission===\'function\'){\n   const answer=await DeviceMotionEvent.requestPermission();\n   if(answer!==\'granted\'){$(\'note\').textContent=\'Motion permission was not granted. No steps are being counted.\';return;}\n  }\n  detector.reset();lastSampleAt=performance.now();waiting=true;\n  $(\'note\').textContent=\'Waiting for your phone’s motion sensor…\';render();\n  if(navigator.wakeLock){try{wake=await navigator.wakeLock.request(\'screen\');}catch(e){}}\n }catch(e){waiting=false;$(\'note\').textContent=\'Motion access is unavailable here. Try Safari and allow Motion & Orientation.\';render();}\n}\n$(\'play\').addEventListener(\'click\',start);\n$(\'stop\').addEventListener(\'click\',()=>{if(!cfg||closing)return;closing=true;pause(\'Session paused for confirmation.\',\'stop\');$(\'stop\').disabled=true;});\nwindow.addEventListener(\'devicemotion\',receiveMotion);\ndocument.addEventListener(\'visibilitychange\',()=>{if(document.hidden&&(running||waiting))pause(\'Paused while the app was hidden. Tap play to reconnect.\');});\nwindow.addEventListener(\'pagehide\',()=>{if(running||waiting)pause(\'Paused. Tap play to reconnect.\');else cache();});\nwindow.addEventListener(\'message\',event=>{\n if(event.source!==window.parent||event.data?.type!==\'streamlit:render\')return;\n const next=event.data.args.session;\n if(!cfg||cfg.id!==next.id){\n  cfg=next;steps=Number(cfg.steps)||0;elapsed=Number(cfg.elapsed)||0;sequence=Number(cfg.sensor_seq)||0;\n  try{const saved=JSON.parse(localStorage.getItem(\'momentum_motion_\'+cfg.id)||\'null\');\n   if(saved&&Number.isFinite(saved.steps)&&Number.isFinite(saved.elapsed)&&saved.steps>=steps&&saved.elapsed>=elapsed){steps=Math.min(200000,Math.floor(saved.steps));elapsed=Math.min(86400,saved.elapsed);sequence=Math.max(sequence,Number(saved.seq)||0);}\n  }catch(e){}\n  running=false;waiting=false;closing=false;$(\'note\').textContent=\'Tap blue play to enable motion. No movement is counted while closed.\';\n  setTimeout(()=>send(),100);\n }\n post(\'streamlit:setFrameHeight\',{height:385});render();\n});\nsetInterval(()=>{\n if(!cfg)return;\n if((running||waiting)&&performance.now()-lastSampleAt>5000){pause(\'Motion data stopped. Tap play to retry; keep the screen on.\');}\n if(running&&performance.now()-lastSent>5000)send();\n cache();render();\n},250);\npost(\'streamlit:componentReady\',{apiVersion:1});post(\'streamlit:setFrameHeight\',{height:385});\n</script></body></html>\n'
+
+
+def movement_motion_component(active):
+    directory = DATA_DIR / "movement_motion_component"
+    directory.mkdir(parents=True, exist_ok=True)
+    page = directory / "index.html"
+    if not page.exists() or page.read_text(encoding="utf-8") != MOTION_COMPONENT_HTML:
+        page.write_text(MOTION_COMPONENT_HTML, encoding="utf-8")
+    widget = components.declare_component("momentum_motion_steps", path=str(directory))
+    return widget(session=active, key="motion_sensor_" + active["id"], default=None)
+
+
+def movement_apply_sensor(data, payload):
+    active = data.get("active")
+    if not active or active.get("measurement") != "motion" or not isinstance(payload, dict):
+        return None
+    if payload.get("id") != active["id"] or active.get("confirm_stop") or active["status"] == "review":
+        return None
+    try:
+        steps, elapsed, sequence = float(payload["steps"]), float(payload["elapsed"]), float(payload["seq"])
+    except (KeyError, ValueError, TypeError):
+        return None
+    if not all(math.isfinite(value) for value in (steps, elapsed, sequence)):
+        return None
+    if (not steps.is_integer() or not sequence.is_integer() or not 0 <= steps <= 200000
+            or not 0 <= elapsed <= 86400 or not 0 <= sequence <= 1e15):
+        return None
+    if sequence <= active.get("sensor_seq", 0) or steps < active.get("steps", 0) or elapsed < active.get("elapsed", 0):
+        return None
+    status = payload.get("status")
+    action = payload.get("action")
+    if status not in {"running", "paused"} or action not in {"checkpoint", "stop"}:
+        return None
+    active.update(steps=int(steps), elapsed=elapsed, sensor_seq=int(sequence), status=status)
+    if action == "stop":
+        active["status"] = "paused"
+        active["confirm_stop"] = "paused"
+    movement_store(data)
+    return action
 
 
 @st.dialog("👟 Walk / Run", width="small", dismissible=False)
@@ -4703,9 +4756,12 @@ def movement_window(state):
             '<div class="movement-finish-label">ESTIMATED MILES</div>'
             f'<div class="movement-finish-time">Time: {movement_clock(result["seconds"])}</div>'
             '</div>', unsafe_allow_html=True)
-        st.markdown('<div class="movement-reward"><div class="movement-reward-badge">✓</div>'
-                    '<p>Good job. You showed up.</p></div>', unsafe_allow_html=True)
-        st.caption("Saved · distance estimated from your pace")
+        if result.get("steps", 0) > 0:
+            st.markdown('<div class="movement-reward"><div class="movement-reward-badge">✓</div>'
+                        '<p>Good job. You showed up.</p></div>', unsafe_allow_html=True)
+        else:
+            st.caption("No steps detected. Check motion access and try the 50-step test.")
+        st.caption(f"{result.get('steps', 0):,} detected steps · saved · miles estimated from step length")
         if st.button("Done", key="move_done", use_container_width=True, type="primary"):
             st.session_state.pop("movement_result", None)
             set_page("Home")
@@ -4713,17 +4769,19 @@ def movement_window(state):
         return
     if not active:
         mode = st.radio("Movement", ["Run", "Walk"], horizontal=True, key="compact_move_mode")
-        with st.expander("Pace & goal"):
-            pace = st.number_input("Minutes per mile", 3.0, 60.0,
-                                   float(data["settings"].get(mode, 12 if mode == "Run" else 20)),
-                                   .5, key=f"compact_pace_{mode}")
+        with st.expander("Step length & goal"):
+            step_inches = st.number_input("Step length · inches", 12.0, 60.0,
+                float(data["settings"].get(mode + "_step_inches", 32 if mode == "Run" else 27)),
+                .5, key=f"motion_step_length_{mode}")
             goal = st.number_input("Goal · miles", .1, 100.0,
-                                   float(data["settings"].get("goal", 1)), .25,
-                                   key="compact_move_goal")
-        st.caption(f"Pace estimate · {pace:g} min/mile · {goal:g} mile goal")
-        if st.button("▶", key="compact_start", help="Start session", type="primary", use_container_width=True):
+                float(data["settings"].get("goal", 1)), .25, key="motion_distance_goal")
+            st.caption("Step length = known distance in inches ÷ counted steps. These starting values are estimates.")
+        st.caption("Detected steps · keep the app open and screen on. Tap play, then allow Motion access.")
+        st.caption("First test: count 50 steps yourself and compare. Miles use your step length, never a timed pace.")
+        if st.button("▶", key="compact_start", help="Open motion counter", type="primary", use_container_width=True):
             st.session_state.pop("movement_result", None)
-            movement_start(data, mode, pace, goal)
+            data["settings"][mode + "_step_inches"] = step_inches
+            movement_start(data, mode, 12, goal)
             movement_store(data)
             st.rerun()
         if st.button("Cancel", key="compact_cancel", use_container_width=True):
@@ -4747,24 +4805,16 @@ def movement_window(state):
             else:
                 st.rerun()
         return
-    running = active["status"] == "running"
-    with st.container(key="movement_meter_row"):
-        left, meter, right = st.columns([1, 5, 1], gap="small", vertical_alignment="center")
-        with left:
-            if st.button("⏸︎" if running else "▶", key="compact_play_pause",
-                         help="Pause" if running else "Resume"):
-                movement_transition(data, "pause" if running else "resume")
-                movement_store(data)
-                st.rerun()
-        with meter:
-            if hasattr(st, "iframe"):
-                st.iframe(movement_meter_html(active), height=345)
-            else:
-                components.html(movement_meter_html(active), height=345, scrolling=False)
-        with right:
-            if st.button("■", key="compact_stop", help="Stop and finish", type="primary"):
-                movement_request_stop(data)
-                st.rerun()
+    if active.get("measurement") != "motion":
+        st.info("This unfinished session used the old pace estimate. Start fresh for motion-based steps.")
+        if st.button("Start motion tracking instead", use_container_width=True):
+            data["active"] = None
+            movement_store(data)
+            st.rerun()
+        return
+    payload = movement_motion_component(active)
+    if movement_apply_sensor(data, payload) == "stop":
+        st.rerun()
 
 
 def render_movement(state):
@@ -4785,7 +4835,7 @@ def handle_command(text, state):
                            data["settings"].get("goal", 1))
             movement_store(data)
         set_page("Move")
-        return "Walk / Run ready. Your saved pace is used; distance is estimated. Pause when you stop moving."
+        return "Motion counter ready. Tap blue play and allow motion. Steps are detected; miles use your step length. Keep the screen on."
 
     if low in {"help", "commands"}:
         return command_help_text()
